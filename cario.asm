@@ -1655,3 +1655,824 @@ ResolveHero:
         pop cx
         pop ax
         ret
+
+; ---------------------------------------------------------------- drawing (all into the frame buffer)
+; ----------------------------------------------------------------------
+; Procedure: ClearBuf
+; Purpose:  Fill the whole 320x200 frame buffer with one colour using REP STOSW.
+; Inputs:   colour (one word)
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+ClearBuf:
+        push bp
+        mov bp,sp
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        push es
+        mov es,[bufseg]
+        xor di,di
+        mov al,[bp+4]
+        mov ah,al
+        mov cx,32000
+        cld
+        rep stosw
+        pop es
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        ret 2
+
+; ----------------------------------------------------------------------
+; Procedure: PutPixel
+; Purpose:  One pixel at offset y*320+x = y*256+y*64+x in the frame buffer; points off the screen
+;           are ignored.
+; Inputs:   x, y, colour (pushed in this order)
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+PutPixel:
+        push bp
+        mov bp,sp
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        push es
+        mov ax,[bp+8]
+        cmp ax,320
+        jae .done
+        mov bx,[bp+6]
+        cmp bx,200
+        jae .done
+        mov es,[bufseg]
+        mov di,bx
+        mov cl,8
+        shl bx,cl
+        mov cl,6
+        shl di,cl
+        add di,bx
+        add di,ax
+        mov al,[bp+4]
+        mov [es:di],al
+.done:  pop es
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        ret 6
+
+; ----------------------------------------------------------------------
+; Procedure: FillRect
+; Purpose:  Filled rectangle in the frame buffer, one REP STOSB per row. The caller keeps it on the
+;           screen.
+; Inputs:   x, y, w, h, colour (pushed in this order)
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+FillRect:
+        push bp
+        mov bp,sp
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        push es
+        mov es,[bufseg]
+        mov bx,[bp+10]
+        mov di,bx
+        mov cl,8
+        shl bx,cl
+        mov cl,6
+        shl di,cl
+        add di,bx
+        add di,[bp+12]
+        mov al,[bp+4]
+        mov dx,[bp+6]
+        test dx,dx
+        jz .done
+        cld
+.row:   mov cx,[bp+8]
+        push di
+        rep stosb
+        pop di
+        add di,320
+        dec dx
+        jnz .row
+.done:  pop es
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        ret 10
+
+; ----------------------------------------------------------------------
+; Procedure: Panel
+; Purpose:  Black box with a 2-pixel border of the given colour.
+; Inputs:   x, y, w, h, border colour (pushed in this order)
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+Panel:
+        push bp
+        mov bp,sp
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        push word [bp+12]
+        push word [bp+10]
+        push word [bp+8]
+        push word [bp+6]
+        push word [bp+4]
+        call FillRect
+        mov ax,[bp+12]
+        add ax,2
+        push ax
+        mov ax,[bp+10]
+        add ax,2
+        push ax
+        mov ax,[bp+8]
+        sub ax,4
+        push ax
+        mov ax,[bp+6]
+        sub ax,4
+        push ax
+        push COL_BLACK
+        call FillRect
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        ret 10
+
+; ----------------------------------------------------------------------
+; Procedure: DrawSprite
+; Purpose:  16 wide, 16 high (32 with flags bit1) sprite, colour 0 transparent. flags: bit0 =
+;           mirror, bit1 = tall, bit2 = blink (skipped on odd ticks). Clipped on all four screen
+;           edges; x and y are signed.
+; Inputs:   x, y, addr, flags (pushed in this order)
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+DrawSprite:
+        push bp
+        mov bp,sp
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        push es
+        mov es,[bufseg]
+        mov ax,[bp+4]
+        test al,4
+        jz .shown
+        test byte [ticks],1
+        jz .blink_on
+        jmp .done
+.blink_on:
+.shown: mov dx,16                       ; DX = sprite height
+        test al,2
+        jz .clip_x
+        mov dx,32
+.clip_x:
+        mov bx,[bp+10]                  ; first visible column CX, visible columns SI
+        xor cx,cx
+        test bx,bx
+        jns .left_ok
+        sub cx,bx
+.left_ok:
+        mov si,320
+        sub si,bx
+        cmp si,16
+        jle .right_ok
+        mov si,16
+.right_ok:
+        cmp cx,si
+        jl .has_columns
+        jmp .done
+.has_columns:
+        sub si,cx
+        mov [spr_cols],si
+        mov bx,[bp+8]                   ; first visible row DI, visible rows AX
+        xor di,di
+        test bx,bx
+        jns .top_ok
+        sub di,bx
+.top_ok: mov ax,192
+        sub ax,bx
+        cmp ax,dx
+        jle .bottom_ok
+        mov ax,dx
+.bottom_ok:
+        cmp di,ax
+        jl .has_rows
+        jmp .done
+.has_rows:
+        sub ax,di
+        mov [spr_rows],ax
+        mov dx,cx                       ; DX = first visible column
+        mov ax,di
+        mov cl,4
+        shl ax,cl                       ; row * 16
+        add ax,[bp+6]
+        mov si,ax                       ; SI = sprite data of the first visible row
+        mov word [spr_step],1
+        test byte [bp+4],1
+        jz .from_left
+        mov word [spr_step],0FFFFh      ; mirrored: read the row right to left
+        mov ax,15
+        sub ax,dx
+        add si,ax
+        jmp .dest
+.from_left:
+        add si,dx
+.dest:  mov ax,[bp+8]
+        add ax,di
+        mov bx,ax
+        mov cl,8
+        shl ax,cl
+        mov cl,6
+        shl bx,cl
+        add ax,bx                       ; (y + first row) * 320
+        add ax,[bp+10]
+        add ax,dx
+        mov di,ax
+.row:   push si
+        push di
+        mov cx,[spr_cols]
+.pixel: mov al,[si]
+        add si,[spr_step]
+        test al,al
+        jz .next_px
+        mov [es:di],al
+.next_px: inc di
+        loop .pixel
+        pop di
+        pop si
+        add di,320
+        add si,16
+        dec word [spr_rows]
+        jnz .row
+.done:  pop es
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        ret 8
+
+; ----------------------------------------------------------------------
+; Procedure: DrawChar
+; Purpose:  One 8x8 glyph drawn with PutPixel. Characters outside "-".."Z" (ASCII 45..90) are blank.
+; Inputs:   x, y, ch, colour (pushed in this order)
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+DrawChar:
+        push bp
+        mov bp,sp
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov ax,[bp+6]
+        sub ax,45
+        jb .done
+        cmp ax,46
+        jae .done
+        mov cl,3
+        shl ax,cl
+        add ax,font
+        mov si,ax
+        xor di,di                       ; DI = row
+.row:   mov dl,[si]
+        inc si
+        xor bx,bx                       ; BX = column
+.col:   shl dl,1
+        jnc .skip
+        mov ax,[bp+10]
+        add ax,bx
+        push ax
+        mov ax,[bp+8]
+        add ax,di
+        push ax
+        push word [bp+4]
+        call PutPixel
+.skip:  inc bx
+        cmp bx,8
+        jb .col
+        inc di
+        cmp di,8
+        jb .row
+.done:  pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        ret 8
+
+; ----------------------------------------------------------------------
+; Procedure: DrawText
+; Purpose:  Zero-terminated string, 8 pixels per character, with DrawChar.
+; Inputs:   x, y, string address, colour (pushed in this order)
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+DrawText:
+        push bp
+        mov bp,sp
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov si,[bp+6]
+        mov bx,[bp+10]
+.next:  mov al,[si]
+        test al,al
+        jz .done
+        xor ah,ah
+        push bx
+        push word [bp+8]
+        push ax
+        push word [bp+4]
+        call DrawChar
+        add bx,8
+        inc si
+        jmp .next
+.done:  pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        ret 8
+
+; ----------------------------------------------------------------------
+; Procedure: DrawTexts
+; Purpose:  A list of (x, y, string, colour) words ended by -1, drawn with DrawText.
+; Inputs:   list address (one word)
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+DrawTexts:
+        push bp
+        mov bp,sp
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov si,[bp+4]
+.next:  mov ax,[si]
+        cmp ax,-1
+        je .done
+        push ax
+        push word [si+2]
+        push word [si+4]
+        push word [si+6]
+        call DrawText
+        add si,8
+        jmp .next
+.done:  pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        ret 2
+
+; ----------------------------------------------------------------------
+; Procedure: DrawNum
+; Purpose:  A 32-bit value as zero-padded decimal. Remainders of repeated division by 10 are pushed
+;           on the stack and popped back in reverse order.
+; Inputs:   x, y, lo, hi, digits (pushed in this order)
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+DrawNum:
+        push bp
+        mov bp,sp
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov ax,[bp+8]
+        mov dx,[bp+6]
+        mov cx,[bp+4]
+        mov bx,10
+.divide: mov si,ax                      ; DX:AX / 10 in two steps
+        mov ax,dx
+        xor dx,dx
+        div bx
+        mov di,ax
+        mov ax,si
+        div bx
+        push dx                         ; remainder = next digit
+        mov dx,di
+        loop .divide
+        mov cx,[bp+4]
+        mov si,[bp+12]
+.print: pop ax
+        add ax,'0'
+        push si
+        push word [bp+10]
+        push ax
+        push COL_WHITE
+        call DrawChar
+        add si,8
+        loop .print
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        ret 10
+
+; ----------------------------------------------------------------------
+; Procedure: DrawTile
+; Purpose:  Draw the tile at a world pixel position (tile corner), scrolled by [cam]. Picks the pipe
+;           half and the flag top from the neighbouring tiles.
+; Inputs:   wx, wy (pushed in this order)
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+DrawTile:
+        push bp
+        mov bp,sp
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        push word [bp+6]
+        push word [bp+4]
+        call GetTile
+        test ax,ax
+        jnz .has_tile
+        jmp .done
+.has_tile:
+        mov bx,ax
+        shl bx,1
+        mov si,[tile_sprites+bx]
+        cmp ax,1                        ; ground: the bottom row is the dark base
+        jne .pipe
+        cmp word [bp+4],176
+        jne .draw
+        mov si,tile_road_base
+        jmp .draw
+.pipe:  cmp ax,6                        ; pipe: lip or body, left or right half
+        jne .pole
+        xor di,di
+        push word [bp+6]
+        mov ax,[bp+4]
+        sub ax,16
+        push ax
+        call GetTile
+        cmp ax,6
+        jne .left
+        add di,4
+.left:  mov ax,[bp+6]
+        sub ax,16
+        push ax
+        push word [bp+4]
+        call GetTile
+        cmp ax,6
+        jne .pick
+        add di,2
+.pick:  mov si,[pipe_sprites+di]
+        jmp .draw
+.pole:  cmp ax,9                        ; top of the pole carries the flag
+        jne .draw
+        push word [bp+6]
+        mov ax,[bp+4]
+        sub ax,16
+        push ax
+        call GetTile
+        cmp ax,9
+        je .draw
+        mov si,tile_flag_top
+.draw:  mov ax,[bp+6]
+        sub ax,[cam]
+        push ax
+        push word [bp+4]
+        push si
+        push 0
+        call DrawSprite
+.done:  pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        ret 4
+
+; ----------------------------------------------------------------------
+; Procedure: DrawMap
+; Purpose:  The 21 visible tile columns (one partial) of rows 1..11, scrolling pixel by pixel.
+; Inputs:   [cam]
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+DrawMap:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov si,[cam]
+        and si,0FFF0h
+        mov cx,21
+.col:   mov di,16
+.row:   push si
+        push di
+        call DrawTile
+        add di,16
+        cmp di,192
+        jb .row
+        add si,16
+        loop .col
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+; ----------------------------------------------------------------------
+; Procedure: DrawEnts
+; Purpose:  Draw every active record (type<>0) with the sprite of its type, scrolled by [cam].
+; Inputs:   none
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+DrawEnts:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov si,ents
+        mov cx,8
+.each:  mov bx,[si+16]
+        test bx,bx
+        jz .next
+        shl bx,1
+        mov ax,[si]
+        sub ax,[cam]
+        push ax
+        push word [si+2]
+        push word [ent_sprites+bx]
+        push 0
+        call DrawSprite
+.next:  add si,20
+        dec cx
+        jnz .each
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+; ----------------------------------------------------------------------
+; Procedure: DrawHero
+; Purpose:  Mario: pose by state, mirrored when facing left, tall when Super, blinking while
+;           invulnerable.
+; Inputs:   hero data
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+DrawHero:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        xor ax,ax
+        cmp word [hero_vx],0
+        je .air
+        mov ax,1
+.air:   cmp word [on_ground],0
+        jne .pose
+        mov ax,2
+.pose:  mov bx,[hero_hp]
+        dec bx
+        mov cx,bx
+        add bx,bx
+        add bx,cx                       ; (hp-1)*3
+        add bx,ax
+        shl bx,1
+        mov si,[hero_sprites+bx]
+        mov dx,[face]
+        cmp word [hero_hp],2
+        jne .blink
+        or dx,2
+.blink: cmp word [inv],0
+        je .draw
+        or dx,4
+.draw:  mov ax,[hero_x]
+        sub ax,2
+        sub ax,[cam]
+        push ax
+        push word [hero_y]
+        push si
+        push dx
+        call DrawSprite
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+; ----------------------------------------------------------------------
+; Procedure: DrawScene
+; Purpose:  Sky, bottom black strip, tiles, enemies and Mario.
+; Inputs:   none
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+DrawScene:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        push COL_SKY
+        call ClearBuf
+        push 0
+        push 192
+        push 320
+        push 8
+        push COL_BLACK
+        call FillRect
+        call DrawMap
+        call DrawEnts
+        call DrawHero
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+; ----------------------------------------------------------------------
+; Procedure: DrawWorld
+; Purpose:  Scene plus the HUD.
+; Inputs:   none
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+DrawWorld:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        call DrawScene
+        call DrawHud
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+; ----------------------------------------------------------------------
+; Procedure: DrawHud
+; Purpose:  Top 16 pixels: score, coins, world, time, lives and the two hearts.
+; Inputs:   score, coins, time, lives, [hero_hp]
+; Outputs:  frame buffer
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+DrawHud:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        push 0
+        push 0
+        push 320
+        push 16
+        push COL_BLACK
+        call FillRect
+        push hud_texts
+        call DrawTexts
+        push 48
+        push 0
+        push word [score]
+        push word [score+2]
+        push 6
+        call DrawNum
+        push 168
+        push 0
+        push word [coins]
+        push 0
+        push 2
+        call DrawNum
+        push 40
+        push 8
+        push word [time]
+        push 0
+        push 3
+        call DrawNum
+        push 168
+        push 8
+        push word [lives]
+        push 0
+        push 2
+        call DrawNum
+        push 288
+        push 0
+        push spr_heart
+        push 0
+        call DrawSprite
+        mov ax,spr_heart_empty
+        cmp word [hero_hp],2
+        jne .second
+        mov ax,spr_heart
+.second: push 304
+        push 0
+        push ax
+        push 0
+        call DrawSprite
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+; ----------------------------------------------------------------------
+; Procedure: Flip
+; Purpose:  Copy the whole frame buffer to video memory with ONE REP MOVSW.
+; Inputs:   none
+; Outputs:  video memory (segment A000h)
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+Flip:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        push ds
+        push es
+        mov ax,0A000h
+        mov es,ax
+        mov ds,[bufseg]
+        xor si,si
+        xor di,di
+        mov cx,32000
+        cld
+        rep movsw
+        pop es
+        pop ds
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
