@@ -1025,3 +1025,633 @@ Die:
         pop bp
         ret 2
 
+; ---------------------------------------------------------------- physics
+; ----------------------------------------------------------------------
+; Procedure: AddFixed
+; Purpose:  Add a signed 8.8 velocity to a position: whole pixels to the word at [ptr], fraction to
+;           the byte at [ptr+8].
+; Inputs:   ptr, vel (pushed in this order)
+; Outputs:  the position word and its fraction byte
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+AddFixed:
+        push bp
+        mov bp,sp
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov bx,[bp+6]
+        mov ax,[bp+4]
+        mov dl,ah                       ; whole pixels, sign-extended into DX
+        xor dh,dh
+        test dl,80h
+        jz .add
+        mov dh,0FFh
+.add:   add [bx+8],al
+        adc [bx],dx
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        ret 4
+
+; ----------------------------------------------------------------------
+; Procedure: MoveBody
+; Purpose:  Move a record by its velocity, horizontal first then vertical, with tile collision. A
+;           wall hit clears vx, landing or a head hit clears vy.
+; Inputs:   rec (address of the record)
+; Outputs:  AX: bit0 = hit a wall, bit1 = landed, bit2 = head hit a tile
+; Changes:  AX (result); the others are saved with PUSH/POP
+MoveBody:
+        push bp
+        mov bp,sp
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov bx,[bp+4]
+        xor dx,dx
+        push bx                         ; ---- horizontal
+        push word [bx+12]
+        call AddFixed
+        mov ax,[bx+12]
+        test ax,ax
+        jz .vertical
+        js .going_left
+        mov ax,[bx]                     ; moving right: look at the right edge pixel
+        add ax,[bx+4]
+        dec ax
+        push ax
+        push word [bx+2]
+        push word [bx+6]
+        push 1
+        call Scan
+        test ax,SOLID_MASK
+        jz .vertical
+        mov ax,[bx]
+        add ax,[bx+4]
+        dec ax
+        and ax,0FFF0h
+        sub ax,[bx+4]
+        mov [bx],ax
+        jmp .stop_x
+.going_left:
+        push word [bx]
+        push word [bx+2]
+        push word [bx+6]
+        push 1
+        call Scan
+        test ax,SOLID_MASK
+        jz .vertical
+        mov ax,[bx]
+        and ax,0FFF0h
+        add ax,16
+        mov [bx],ax
+.stop_x: mov word [bx+8],0
+        mov word [bx+12],0
+        or dx,1
+.vertical:                              ; ---- vertical
+        mov ax,bx
+        add ax,2
+        push ax
+        push word [bx+14]
+        call AddFixed
+        mov ax,[bx+14]
+        test ax,ax
+        js .going_up
+        push word [bx]                  ; falling or resting: tiles just below the feet
+        mov ax,[bx+2]
+        add ax,[bx+6]
+        push ax
+        push word [bx+4]
+        push 0
+        call Scan
+        test ax,SOLID_MASK
+        jz .finished
+        mov ax,[bx+2]
+        add ax,[bx+6]
+        and ax,0FFF0h
+        sub ax,[bx+6]
+        mov [bx+2],ax
+        mov word [bx+10],0
+        mov word [bx+14],0
+        or dx,2
+        jmp .finished
+.going_up:
+        push word [bx]
+        push word [bx+2]
+        push word [bx+4]
+        push 0
+        call Scan
+        test ax,SOLID_MASK
+        jz .finished
+        mov ax,[bx+2]
+        and ax,0FFF0h
+        add ax,16
+        mov [bx+2],ax
+        mov word [bx+10],0
+        mov word [bx+14],0
+        or dx,4
+.finished:
+        mov [bp-2],dx
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        ret 2
+
+; ----------------------------------------------------------------------
+; Procedure: Overlap
+; Purpose:  Rectangle overlap test of two records (x, y, w, h).
+; Inputs:   recA, recB (addresses, pushed in this order)
+; Outputs:  AX = 1 when they overlap, 0 otherwise
+; Changes:  AX (result); the others are saved with PUSH/POP
+Overlap:
+        push bp
+        mov bp,sp
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov si,[bp+6]
+        mov di,[bp+4]
+        xor dx,dx
+        mov ax,[di]
+        add ax,[di+4]
+        cmp [si],ax
+        jge .out
+        mov ax,[si]
+        add ax,[si+4]
+        cmp [di],ax
+        jge .out
+        mov ax,[di+2]
+        add ax,[di+6]
+        cmp [si+2],ax
+        jge .out
+        mov ax,[si+2]
+        add ax,[si+6]
+        cmp [di+2],ax
+        jge .out
+        mov dx,1
+.out:   mov [bp-2],dx
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        ret 4
+
+; ----------------------------------------------------------------------
+; Procedure: UpdateHero
+; Purpose:  Keys -> horizontal speed (accelerate, brake, friction), jump rules (ground only, cut
+;           when Space is released), gravity, then MoveBody and head hits.
+; Inputs:   keytab, hero data
+; Outputs:  hero data, [on_ground], [chain]
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+UpdateHero:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov dx,WALK_MAX
+        cmp byte [keytab+K_SHIFT],0
+        je .keys
+        mov dx,RUN_MAX
+.keys:  xor bx,bx                       ; BX = target speed, CX = how fast we get there
+        mov cx,FRICTION
+        cmp byte [keytab+K_RIGHT],0
+        je .left
+        add bx,dx
+        mov cx,ACCEL
+        mov word [face],0
+.left:  cmp byte [keytab+K_LEFT],0
+        je .speed
+        sub bx,dx
+        mov cx,ACCEL
+        mov word [face],1
+.speed: mov ax,[hero_vx]
+        cmp ax,bx
+        je .store
+        jl .faster
+        sub ax,cx
+        cmp ax,bx
+        jge .store
+        mov ax,bx
+        jmp .store
+.faster: add ax,cx
+        cmp ax,bx
+        jle .store
+        mov ax,bx
+.store: mov [hero_vx],ax
+        cmp word [on_ground],0
+        je .airborne
+        cmp byte [keytab+K_SPACE],0     ; jump only from the ground
+        je .gravity
+        mov word [hero_vy],JUMP_V
+        mov word [on_ground],0
+        jmp .gravity
+.airborne:
+        cmp byte [keytab+K_SPACE],0     ; Space released while rising: cut the jump short
+        jne .gravity
+        cmp word [hero_vy],JUMP_CUT
+        jge .gravity
+        mov word [hero_vy],JUMP_CUT
+.gravity:
+        add word [hero_vy],GRAVITY
+        cmp word [hero_vy],MAX_FALL
+        jle .move
+        mov word [hero_vy],MAX_FALL
+.move:  push hero_x
+        call MoveBody
+        mov word [on_ground],0
+        test ax,2
+        jz .head
+        mov word [on_ground],1
+        mov word [chain],0
+.head:  test ax,4
+        jz .done
+        mov ax,[hero_x]
+        add ax,6
+        push ax
+        mov ax,[hero_y]
+        dec ax
+        push ax
+        call Hit
+.done:  pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+; ----------------------------------------------------------------------
+; Procedure: Camera
+; Purpose:  Follow Mario past screen x 160, never move back, stop at the level end (3520), and keep
+;           Mario right of the left screen edge.
+; Inputs:   [hero_x], [cam]
+; Outputs:  [cam], [hero_x], [hero_vx]
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+Camera:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov ax,[hero_x]
+        sub ax,2                        ; sprite world x
+        sub ax,160
+        cmp ax,MAX_CAM
+        jle .never_back
+        mov ax,MAX_CAM
+.never_back:
+        cmp ax,[cam]
+        jle .wall
+        mov [cam],ax
+.wall:  mov ax,[cam]
+        add ax,2
+        cmp [hero_x],ax
+        jge .done
+        mov [hero_x],ax
+        mov word [hero_vx],0
+.done:  pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+; ----------------------------------------------------------------------
+; Procedure: Clock
+; Purpose:  Invulnerability timer (every frame) and game clock (one unit per 30 ticks). The clock
+;           reaching 0 starts the death sequence.
+; Inputs:   [ticks], [lastsec]
+; Outputs:  [inv], [time], [lastsec]
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+Clock:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        cmp word [inv],0
+        je .second
+        dec word [inv]
+.second: mov ax,[ticks]
+        sub ax,[lastsec]
+        cmp ax,30
+        jb .done
+        add word [lastsec],30
+        dec word [time]
+        jnz .done
+        push 0
+        call Die
+.done:  pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+; ---------------------------------------------------------------- enemies
+; ----------------------------------------------------------------------
+; Procedure: UpdateEnts
+; Purpose:  Run EnemyStep for each of the 8 records of the enemy table.
+; Inputs:   none
+; Outputs:  enemy table
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+UpdateEnts:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov si,ents
+        mov cx,8
+.each:  push si
+        call EnemyStep
+        add si,20
+        dec cx
+        jnz .each
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+; ----------------------------------------------------------------------
+; Procedure: EnemyStep
+; Purpose:  One enemy, shell or mushroom: activation, flat timer, gravity, movement, turning, shell
+;           kills. A wall reverses the speed the record had before MoveBody cleared it; two walkers
+;           that overlap each walk away from each other (decided by x position, so they never flip
+;           twice).
+; Inputs:   rec (address of the record)
+; Outputs:  record updated; score when a shell kills
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+EnemyStep:
+        push bp
+        mov bp,sp
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov bx,[bp+4]
+        cmp word [bx+16],0
+        jne .active
+        jmp .done
+.active:
+        mov ax,[bx]
+        sub ax,[cam]
+        cmp ax,-32                      ; more than 32 pixels left of the screen: removed
+        jl .remove
+        cmp ax,336                      ; further than one tile right of the screen: stands still
+        jle .on_screen
+        jmp .done
+.on_screen:
+        cmp word [bx+16],6
+        jne .live
+        dec word [bx+18]                ; flat Goomba disappears after its timer
+        jz .flat_expired
+        jmp .done
+.flat_expired:
+.remove: mov word [bx+16],0
+        jmp .done
+.live:  cmp word [bx+18],0
+        je .gravity
+        dec word [bx+18]
+.gravity:
+        add word [bx+14],GRAVITY
+        cmp word [bx+14],MAX_FALL
+        jle .move
+        mov word [bx+14],MAX_FALL
+.move:  mov di,[bx+12]                  ; speed before the move (MoveBody clears it on a wall hit)
+        push bx
+        call MoveBody
+        mov dx,ax
+        test dl,1                       ; wall: walk the other way at the same speed
+        jz .edge
+        not di
+        inc di
+        mov [bx+12],di
+.edge:  cmp word [bx+16],2              ; Koopa also turns at platform edges
+        jne .fell
+        test dl,2
+        jz .fell
+        mov ax,[bx]
+        cmp word [bx+12],0
+        jl .lead_left
+        add ax,[bx+4]
+        jmp .check
+.lead_left:
+        dec ax
+.check: push ax
+        mov ax,[bx+2]
+        add ax,[bx+6]
+        push ax
+        push 1
+        push 0
+        call Scan
+        test ax,SOLID_MASK
+        jnz .fell
+        not word [bx+12]
+        inc word [bx+12]
+.fell:  cmp word [bx+2],192
+        jb .alive
+        jmp .remove
+.alive:
+        mov ax,[bx+16]
+        cmp ax,1
+        je .pairs
+        cmp ax,2
+        je .pairs
+        cmp ax,4
+        jne .done
+.pairs: mov si,ents
+        mov cx,8
+.scan:  cmp si,bx
+        je .skip
+        mov ax,[si+16]
+        cmp ax,1
+        je .test
+        cmp ax,2
+        jne .skip
+.test:  push bx
+        push si
+        call Overlap
+        test ax,ax
+        jz .skip
+        cmp word [bx+16],4              ; sliding shell: kills it (+500)
+        jne .bounce
+        mov word [si+16],0
+        push 500
+        call AddScore
+        jmp .skip
+.bounce: mov ax,[bx+12]                 ; two walkers touch: each walks AWAY from the other,
+        test ax,ax                      ;   so both turn once and then separate
+        jns .magnitude
+        not ax
+        inc ax
+.magnitude:                             ; AX = my speed without its sign
+        mov dx,[bx]
+        cmp dx,[si]
+        jg .heading                     ; I am right of the other one: walk right
+        not ax
+        inc ax                          ; I am left of it: walk left
+.heading: mov [bx+12],ax
+.skip:  add si,20
+        dec cx
+        jnz .scan
+.done:  pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        ret 2
+
+; ----------------------------------------------------------------------
+; Procedure: ResolveHero
+; Purpose:  Mario against enemies, shells and mushrooms (manual 5.6): stomp and chain points, hurt
+;           or death, kick, mushroom.
+; Inputs:   none (reads the hero record and the enemy table)
+; Outputs:  score, lives, hero data, enemy table, [state]
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+ResolveHero:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov si,ents
+        mov cx,8
+.each:  mov ax,[si+16]
+        test ax,ax
+        jnz .slot_used
+        jmp .next
+.slot_used:
+        cmp ax,6
+        jne .not_flat
+        jmp .next
+.not_flat:
+        push hero_x
+        push si
+        call Overlap
+        test ax,ax
+        jnz .touching
+        jmp .next
+.touching:
+        mov ax,[si+16]
+        cmp ax,5
+        jne .not_mushroom
+        jmp .mushroom
+.not_mushroom:
+        cmp ax,3
+        jne .not_idle_shell
+        jmp .kick
+.not_idle_shell:
+        cmp ax,4                        ; a shell just kicked ignores Mario for 8 frames
+        jne .fight
+        cmp word [si+18],0
+        je .grace_over
+        jmp .next
+.grace_over:
+.fight: cmp word [hero_vy],0            ; stomp: moving down, feet were above the upper half
+        jle .hurt
+        mov ax,[si+2]
+        add ax,8
+        cmp [prevfeet],ax
+        jg .hurt
+        mov bx,[chain]
+        cmp bx,10
+        jb .points
+        call AddLife                    ; 11th stomp and later: 1-UP
+        jmp .chained
+.points: shl bx,1
+        push word [chain_points+bx]
+        call AddScore
+.chained: inc word [chain]
+        mov word [hero_vy],BOUNCE
+        cmp byte [keytab+K_SPACE],0
+        je .bounced
+        mov word [hero_vy],BOUNCE_HI
+.bounced: mov word [on_ground],0
+        mov word [si+12],0
+        cmp word [si+16],1
+        jne .to_shell
+        mov word [si+16],6              ; Goomba -> flat for 1 s
+        mov word [si+18],30
+        jmp .next
+.to_shell: mov word [si+16],3           ; Koopa or sliding shell -> idle shell
+        mov word [si+18],0
+        jmp .next
+.hurt:  cmp word [inv],0
+        je .vulnerable
+        jmp .next
+.vulnerable:
+        cmp word [hero_hp],2
+        jne .dies
+        mov word [hero_hp],1            ; Super -> Small, feet stay where they are
+        add word [hero_y],16
+        mov word [hero_h],16
+        mov word [inv],INVULN_FRAMES
+        jmp .next
+.dies:  push 0
+        call Die
+        jmp .next
+.kick:  push 400
+        call AddScore
+        mov word [si+16],4
+        mov word [si+18],8
+        mov word [si+12],SHELL_V
+        mov ax,[si]
+        cmp ax,[hero_x]
+        jg .next
+        mov word [si+12],SHELL_BACK
+        jmp .next
+.mushroom:
+        mov word [si+16],0
+        push 1000
+        call AddScore
+        cmp word [hero_hp],2
+        je .next
+        mov word [hero_hp],2            ; Small -> Super, feet stay where they are
+        sub word [hero_y],16
+        mov word [hero_h],32
+.next:  add si,20
+        dec cx
+        jz .done
+        jmp .each
+.done:  pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
