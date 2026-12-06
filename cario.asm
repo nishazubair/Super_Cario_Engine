@@ -2476,3 +2476,847 @@ Flip:
         pop ax
         ret
 
+; ---------------------------------------------------------------- start-up helpers
+; ----------------------------------------------------------------------
+; Procedure: LoadPalette
+; Purpose:  Send the palette (R, G, B in the range 0..63) to the video DAC through ports 3C8h and
+;           3C9h.
+; Inputs:   none
+; Outputs:  VGA palette
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+LoadPalette:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov dx,3C8h
+        xor al,al
+        out dx,al
+        inc dx
+        mov si,palette
+        mov cx,palette_end-palette
+.send:  lodsb
+        out dx,al
+        loop .send
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+; ----------------------------------------------------------------------
+; Procedure: BuildXlat
+; Purpose:  Build the letter -> palette number table (xtab) from char_map.
+; Inputs:   none
+; Outputs:  xtab
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+BuildXlat:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        push es
+        push ds
+        pop es
+        cld
+        mov di,xtab
+        mov cx,256
+        xor al,al
+        rep stosb
+        mov si,char_map
+.next:  lodsb
+        test al,al
+        jz .done
+        mov bl,al
+        xor bh,bh
+        lodsb
+        mov [xtab+bx],al
+        jmp .next
+.done:  pop es
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+; ----------------------------------------------------------------------
+; Procedure: DecodeSprites
+; Purpose:  Turn the ASCII-art sprite letters into palette numbers, in place.
+; Inputs:   none
+; Outputs:  sprite data
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+DecodeSprites:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov si,sprite_data_start
+        mov cx,sprite_data_end-sprite_data_start
+.next:  mov bl,[si]
+        xor bh,bh
+        mov al,[xtab+bx]
+        mov [si],al
+        inc si
+        loop .next
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+; ----------------------------------------------------------------------
+; Procedure: DecodeLevel
+; Purpose:  Turn the level digits "0".."9" into tile codes 0..9, in place.
+; Inputs:   none
+; Outputs:  original level map
+; Changes:  none (AX, CX, DX, BX, SI, DI are saved with PUSH and restored with POP)
+DecodeLevel:
+        push ax
+        push cx
+        push dx
+        push bx
+        push si
+        push di
+        mov si,lvl
+        mov cx,2880
+.next:  sub byte [si],'0'
+        inc si
+        loop .next
+        pop di
+        pop si
+        pop bx
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+; ================================================================ data
+keytab          times 128 db 0
+state_table     dw s_title,s_play,s_pause,s_dying,s_life,s_win,s_end,s_end
+chain_points    dw 100,200,400,500,800,1000,2000,4000,5000,8000
+flag_points     dw 5000,5000,5000,5000,2000,800,400,400,100,100
+tile_sprites    dw 0,tile_road,tile_barrier,tile_crate,tile_crate,tile_empty,tile_pipe_tl,tile_stair,spr_gear,tile_pole
+pipe_sprites    dw tile_pipe_tl,tile_pipe_tr,tile_pipe_bl,tile_pipe_br
+ent_sprites     dw 0,spr_cone,spr_tire_walk,spr_tire_shell,spr_tire_shell,spr_fuel,spr_cone_flat
+hero_sprites    dw spr_car_stand,spr_car_run,spr_car_jump,spr_super_stand,spr_super_run,spr_super_jump
+hero_tpl        dw 34,144,12,16,0,0,0,0,0,0,1,0,0,300   ; x y w h xf yf vx vy ground face hp inv chain time
+mush_tpl        dw 0,0,16,16,0,0,0200h,0,5,0
+; x, y, w, h, xfrac, yfrac, vx, vy, type, timer   (Goombas = cones, Koopas = tyres, walking left)
+enemy_start     dw 272,144,16,16,0,0,0FF00h,0,1,0     ; Goomba pair on the first flat stretch (stomp chain)
+                dw 320,144,16,16,0,0,0FF00h,0,1,0
+                dw 1440,144,16,16,0,0,0FF00h,0,1,0    ; Goomba on the same stretch as the first Koopa
+                dw 2240,144,16,16,0,0,0FF00h,0,1,0    ; Goomba on the same stretch as the second Koopa
+                dw 1312,144,16,16,0,0,0FE80h,0,2,0    ; Koopa: its shell can be kicked into the Goomba at 1440
+                dw 2400,144,16,16,0,0,0FE80h,0,2,0
+                times 20 dw 0
+title_texts     dw 88,48,str_name,COL_GOLD, 120,84,str_start,COL_WHITE, 144,100,str_exit,COL_WHITE
+                dw 96,120,str_team,COL_TEAL, -1
+pause_texts     dw 136,84,str_paused,COL_GOLD, 92,104,str_resume,COL_WHITE, -1
+life_texts      dw 124,56,str_world,COL_WHITE, 136,96,str_x,COL_WHITE, 120,128,str_lives_left,COL_GOLD, -1
+end_texts       dw 64,76,str_final,COL_WHITE, 64,96,str_coins,COL_WHITE, 64,116,str_time,COL_WHITE
+                dw 60,156,str_enter,COL_TEAL, -1
+hud_texts       dw 0,0,str_score,COL_GOLD, 112,0,str_coins_x,COL_GOLD, 208,0,str_world,COL_GOLD
+                dw 0,8,str_time,COL_GOLD, 112,8,str_lives_x,COL_GOLD, 232,8,str_health,COL_GOLD, -1
+str_name        db "SUPER CARIO ENGINE",0
+str_start       db "START GAME",0
+str_exit        db "EXIT",0
+str_team        db "NISHA AND FATIMA",0
+str_paused      db "PAUSED",0
+str_resume      db "PRESS P TO RESUME",0
+str_world       db "WORLD 1-1",0
+str_x           db "X",0
+str_lives_left  db "LIVES LEFT",0
+str_over        db "G A M E   O V E R",0
+str_done        db "LEVEL COMPLETE",0
+str_final       db "FINAL SCORE",0
+str_coins       db "COINS",0
+str_time        db "TIME",0
+str_bonus       db "TIME BONUS",0
+str_enter       db "PRESS ENTER FOR THE TITLE",0
+str_score       db "SCORE",0
+str_coins_x     db "COINS X",0
+str_lives_x     db "LIVES X",0
+str_health      db "HEALTH",0
+dummy_wall      db 1
+dummy_sky       db 0
+
+; letter -> palette index (letter, index), 0 ends the list
+char_map:
+        db 'k', 1,  'B', 2,  'b', 3,  'w', 4,  'c', 5,  'y', 6
+        db 'p', 7,  't', 8,  'h', 9,  'O',10,  'G',11,  'D',12
+        db 'R',13,  'r',14,  'l',15
+        db 'A',29,  'a',30,  'Y',31,  'E',32,  'S',33,  'L',34
+        db 'P',36,  'V',37
+        db 0
+
+; palette: R,G,B (0..63) -- index shown in the comment
+palette:
+        db  0,  0,  0           ;  0 transparent / black
+        db  4,  3, 14           ;  1 k  outline (deep navy)
+        db 22, 46, 63           ;  2 B  car body (sky blue)
+        db 10, 28, 54           ;  3 b  car body shade
+        db 63, 63, 63           ;  4 w  white
+        db 28, 56, 63           ;  5 c  glass (cyan)
+        db 63, 58, 16           ;  6 y  headlight yellow
+        db 63, 14, 44           ;  7 p  hot-pink stripe / heart
+        db  5,  5,  9           ;  8 t  tyre
+        db 38, 40, 52           ;  9 h  hub / concrete grey
+        db 63, 34,  4           ; 10 O  cone orange
+        db 63, 52,  8           ; 11 G  gold
+        db 42, 28,  4           ; 12 D  dark gold
+        db 58,  8, 14           ; 13 R  red
+        db 34,  4, 10           ; 14 r  dark red
+        db  4, 58, 52           ; 15 l  neon teal
+        db  2,  1, 10           ; 16 unused
+        db  3,  2, 13           ; 17 unused
+        db  5,  3, 17           ; 18 unused
+        db  8,  4, 21           ; 19 unused
+        db 12,  5, 25           ; 20 unused
+        db 17,  6, 28           ; 21 sky
+        db 24,  8, 31           ; 22 unused
+        db 34, 10, 34           ; 23 unused
+        db 30, 30, 44           ; 24 unused
+        db 60, 58, 48           ; 25 unused
+        db 44, 42, 40           ; 26 unused
+        db 10,  5, 20           ; 27 unused
+        db 60, 50, 20           ; 28 unused
+        db 12, 12, 18           ; 29 A  asphalt
+        db 18, 18, 26           ; 30 a  asphalt (light speck)
+        db 63, 56,  8           ; 31 Y  lane-line yellow
+        db 52, 52, 58           ; 32 E  road edge
+        db 20, 22, 30           ; 33 S  pole
+        db 63, 60, 34           ; 34 L  lamp glow
+        db 63, 10, 46           ; 35 unused
+        db 40, 20, 60           ; 36 P  stair purple
+        db 24, 10, 40           ; 37 V  stair shade / empty heart
+palette_end:
+
+font:                           ; 8x8 glyphs for ASCII 45 ("-") to 90 ("Z"), one byte per row
+        db 000h,000h,000h,07Ch,000h,000h,000h,000h          ; -
+        db 000h,000h,000h,000h,000h,030h,030h,000h          ; .
+        db 000h,000h,000h,000h,000h,000h,000h,000h          ; /
+        db 038h,044h,04Ch,054h,064h,044h,038h,000h          ; 0
+        db 010h,030h,010h,010h,010h,010h,038h,000h          ; 1
+        db 038h,044h,004h,008h,010h,020h,07Ch,000h          ; 2
+        db 038h,044h,004h,018h,004h,044h,038h,000h          ; 3
+        db 008h,018h,028h,048h,07Ch,008h,008h,000h          ; 4
+        db 07Ch,040h,078h,004h,004h,044h,038h,000h          ; 5
+        db 038h,040h,040h,078h,044h,044h,038h,000h          ; 6
+        db 07Ch,004h,008h,010h,020h,020h,020h,000h          ; 7
+        db 038h,044h,044h,038h,044h,044h,038h,000h          ; 8
+        db 038h,044h,044h,03Ch,004h,004h,038h,000h          ; 9
+        db 000h,010h,010h,000h,010h,010h,000h,000h          ; :
+        db 000h,000h,000h,000h,000h,000h,000h,000h          ; ;
+        db 000h,000h,000h,000h,000h,000h,000h,000h          ; <
+        db 000h,000h,000h,000h,000h,000h,000h,000h          ; =
+        db 040h,020h,010h,008h,010h,020h,040h,000h          ; >
+        db 000h,000h,000h,000h,000h,000h,000h,000h          ; ?
+        db 000h,000h,000h,000h,000h,000h,000h,000h          ; @
+        db 038h,044h,044h,07Ch,044h,044h,044h,000h          ; A
+        db 078h,044h,044h,078h,044h,044h,078h,000h          ; B
+        db 038h,044h,040h,040h,040h,044h,038h,000h          ; C
+        db 078h,044h,044h,044h,044h,044h,078h,000h          ; D
+        db 07Ch,040h,040h,078h,040h,040h,07Ch,000h          ; E
+        db 07Ch,040h,040h,078h,040h,040h,040h,000h          ; F
+        db 038h,044h,040h,05Ch,044h,044h,038h,000h          ; G
+        db 044h,044h,044h,07Ch,044h,044h,044h,000h          ; H
+        db 038h,010h,010h,010h,010h,010h,038h,000h          ; I
+        db 01Ch,008h,008h,008h,008h,048h,030h,000h          ; J
+        db 044h,048h,050h,060h,050h,048h,044h,000h          ; K
+        db 040h,040h,040h,040h,040h,040h,07Ch,000h          ; L
+        db 044h,06Ch,054h,054h,044h,044h,044h,000h          ; M
+        db 044h,064h,054h,04Ch,044h,044h,044h,000h          ; N
+        db 038h,044h,044h,044h,044h,044h,038h,000h          ; O
+        db 078h,044h,044h,078h,040h,040h,040h,000h          ; P
+        db 038h,044h,044h,044h,054h,048h,034h,000h          ; Q
+        db 078h,044h,044h,078h,050h,048h,044h,000h          ; R
+        db 03Ch,040h,040h,038h,004h,004h,078h,000h          ; S
+        db 07Ch,010h,010h,010h,010h,010h,010h,000h          ; T
+        db 044h,044h,044h,044h,044h,044h,038h,000h          ; U
+        db 044h,044h,044h,044h,044h,028h,010h,000h          ; V
+        db 044h,044h,044h,054h,054h,06Ch,044h,000h          ; W
+        db 044h,044h,028h,010h,028h,044h,044h,000h          ; X
+        db 044h,044h,028h,010h,010h,010h,010h,000h          ; Y
+        db 07Ch,004h,008h,010h,020h,040h,07Ch,000h          ; Z
+
+sprite_data_start:
+spr_car_stand:
+        db "................"
+        db "................"
+        db "................"
+        db "....kkkkkkk....."
+        db "...kBBBBBBBkk..."
+        db "..kBccwcccBk...."
+        db ".kBBcccccccBBk.."
+        db "kBBBBBBBBBBBBBBk"
+        db "kBBwwBBBBBBBBBBk"
+        db "rBBBBBBBBBBBBByk"
+        db "kpppppppppppppyk"
+        db "kbbbbbbbbbbbbbbk"
+        db "..tttt....tttt.."
+        db ".tthhtt..tthhtt."
+        db ".tthhtt..tthhtt."
+        db "..tttt....tttt.."
+
+spr_car_run:
+        db "................"
+        db "................"
+        db "................"
+        db "....kkkkkkk....."
+        db "...kBBBBBBBkk..."
+        db "..kBccwcccBk...."
+        db ".kBBcccccccBBk.."
+        db "kBBBBBBBBBBBBBBk"
+        db "kBBwwBBBBBBBBBBk"
+        db "rBBBBBBBBBBBBByk"
+        db "kpppppppppppppyk"
+        db "kbbbbbbbbbbbbbbk"
+        db "..tttt....tttt.."
+        db ".thtttt..thtttt."
+        db ".ttttht..ttttht."
+        db "..tttt....tttt.."
+
+spr_car_jump:
+        db "................"
+        db "................"
+        db "................"
+        db "....kkkkkkk....."
+        db "...kBBBBBBBkk..."
+        db "..kBccwcccBk...."
+        db ".kBBcccccccBBk.."
+        db "kBBBBBBBBBBBBBBk"
+        db "kBBwwBBBBBBBBBBk"
+        db "rBBBBBBBBBBBBByk"
+        db "kpppppppppppppyk"
+        db "kbbbbbbbbbbbbbbk"
+        db "...hh......hh..."
+        db "..tttt....tttt.."
+        db ".tthhtt..tthhtt."
+        db "..tttt....tttt.."
+
+spr_super_stand:
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "......llll......"
+        db "....kkkkkkkk...."
+        db "...kBBBBBBBBk..."
+        db "...kBwBBBBBBk..."
+        db "..kBBBBBBBBBBk.."
+        db "..kBBBBBBBBBBk.."
+        db "..kBBBBBBBBBBk.."
+        db "..kbbbbbbbbbbk.."
+        db "..kkkkkkkkkkkk.."
+        db "..kBBBBBBBBBBk.."
+        db "..kBccccccccBk.."
+        db "..kBccwcccccBk.."
+        db "..kBccccccccBk.."
+        db "..kBccccccccBk.."
+        db "..kBBBBBBBBBBk.."
+        db "..kBBBBBBBBBBk.."
+        db ".kBBBBBBBBBBBBk."
+        db ".kBBBBBBBBBBBBk."
+        db "kBBBBBBBBBBBBBBk"
+        db "kBBwwBBBBBBBBBBk"
+        db "rBBBBBBBBBBBBByk"
+        db "kpppppppppppppyk"
+        db "kbbbbbbbbbbbbbbk"
+        db "..tttt....tttt.."
+        db ".tthhtt..tthhtt."
+        db ".tthhtt..tthhtt."
+        db "..tttt....tttt.."
+
+spr_cone:
+        db "................"
+        db "................"
+        db "......kkkk......"
+        db ".....kOOOOk....."
+        db ".....kOOOOk....."
+        db "....kOOwwOOk...."
+        db "....kwwwwwwk...."
+        db "...kOOOOOOOOk..."
+        db "...kOwkOOkwOk..."
+        db "...kOOOOOOOOk..."
+        db "..kwwwwwwwwwwk.."
+        db "..kOOOOOOOOOOk.."
+        db ".kOOOOOOOOOOOOk."
+        db ".kkkkkkkkkkkkkk."
+        db "..tttt....tttt.."
+        db "..tttt....tttt.."
+
+spr_cone_flat:
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "..kkkkkkkkkkkk.."
+        db ".kOOwwwwwwOOOOk."
+        db ".kOOOOOOOOOOOOk."
+        db ".kkkkkkkkkkkkkk."
+
+spr_tire_walk:
+        db "................"
+        db ".....kkkkkk....."
+        db "...kkttttttkk..."
+        db "..kttttttttttk.."
+        db ".kttwwtttwwttk.."
+        db ".kttwktttwkttk.."
+        db "kttttttttttttttk"
+        db "kttwwhhhhhhwwttk"
+        db "kttwhhllllhhwttk"
+        db "kttwhhllllhhwttk"
+        db ".kttwwhhhhwwttk."
+        db ".kttttwwwwttttk."
+        db "..kttttttttttk.."
+        db "...kkttttttkk..."
+        db "....tt....tt...."
+        db "...tttt..tttt..."
+
+spr_tire_shell:
+        db "................"
+        db ".....kkkkkk....."
+        db "...kkttttttkk..."
+        db "..kttttttttttk.."
+        db ".kttttwwwwttttk."
+        db ".kttwwhhhhwwttk."
+        db "kttwhhllllhhwttk"
+        db "kttwhlpppplhwttk"
+        db "kttwhlpppplhwttk"
+        db "kttwhhllllhhwttk"
+        db ".kttwwhhhhwwttk."
+        db ".kttttwwwwttttk."
+        db "..kttttttttttk.."
+        db "...kkttttttkk..."
+        db ".....kkkkkk....."
+        db "................"
+
+spr_fuel:
+        db "................"
+        db "................"
+        db "................"
+        db "......kkkkk....."
+        db "......kyyyk....."
+        db "....kkkkkkkkk..."
+        db "...kRRRRRRRRRk.."
+        db "...kRwwRRRRRRk.."
+        db "...kRRRRRRRRRk.."
+        db "...kRRwwwwwRRk.."
+        db "...kRRwkkkwRRk.."
+        db "...kRRwwwwwRRk.."
+        db "...kRRRRRRRRRk.."
+        db "...krrrrrrrrrk.."
+        db "...krrrrrrrrrk.."
+        db "...kkkkkkkkkkk.."
+
+spr_gear:
+        db "................"
+        db "......kkkk......"
+        db "...kk.kGGk.kk..."
+        db "..kGGkkGGkkGGk.."
+        db "..kGGGGGGGGGGk.."
+        db "...kGGkkkkGGk..."
+        db ".kkGGkwwwwkGGkk."
+        db "kGGGGkwDDwkGGGGk"
+        db "kGGGGkwDDwkGGGGk"
+        db ".kkGGkwwwwkGGkk."
+        db "...kGGkkkkGGk..."
+        db "..kGGGGGGGGGGk.."
+        db "..kGGkkGGkkGGk.."
+        db "...kk.kGGk.kk..."
+        db "......kkkk......"
+        db "................"
+
+tile_road:
+        db "EEEEEEEEEEEEEEEE"
+        db "aaaaaaaaaaaaaaaa"
+        db "AAYYYYYYYYAAAAAA"
+        db "AAYYYYYYYYAAAAAA"
+        db "AAAAAAAAAAAAAAAA"
+        db "AAAAAAAaAAAAAAAA"
+        db "AAAAAAAAAAAAAAAA"
+        db "AAaAAAAAAAAAaAAA"
+        db "AAAAAAAAAAAAAAAA"
+        db "AAAAAAAAaAAAAAAA"
+        db "AAAAAAAAAAAAAAAA"
+        db "AaAAAAAAAAAAAAAa"
+        db "AAAAAAAAAAAAAAAA"
+        db "AAAAAAAaAAAAAAAA"
+        db "AAAAAAAAAAAAAAAA"
+        db "AAAAAAAAAAAAAAAA"
+
+tile_road_base:
+        db "kkkkkkkkkkkkkkkk"
+        db "kkkkkkkkkkkkkkkk"
+        db "kkkkkkkkkkkkkkkk"
+        db "kkkAkkkkkkkkkAkk"
+        db "kkkkkkkkkkkkkkkk"
+        db "kkkkkkkkkkkkkkkk"
+        db "kkkkkkkkkkkkkkkk"
+        db "kkkkkkkkkkkkkkkk"
+        db "kkkkkkkkkkkkkkkk"
+        db "kkkkkkkAkkkkkkkk"
+        db "kkkkkkkkkkkkkkkk"
+        db "kkkkkkkkkkkkkkkk"
+        db "kkkkkkkkkkkkkkkk"
+        db "kkkkkkkkkkkkkkkk"
+        db "kkkkkkkkkkkkkkkk"
+        db "kkkkkkkkkkkkkkkk"
+
+tile_barrier:
+        db "kkkkkkkkkkkkkkkk"
+        db "khhhhhhhkhhhhhhk"
+        db "khhhhhhhkhhhhhhk"
+        db "khhhhhhhkhhhhhhk"
+        db "kkkkkkkkkkkkkkkk"
+        db "khhhkhhhhhhkhhhk"
+        db "khhhkhhhhhhkhhhk"
+        db "khhhkhhhhhhkhhhk"
+        db "kkkkkkkkkkkkkkkk"
+        db "khhhhhhhkhhhhhhk"
+        db "khhhhhhhkhhhhhhk"
+        db "khhhhhhhkhhhhhhk"
+        db "kkkkkkkkkkkkkkkk"
+        db "khhhkhhhhhhkhhhk"
+        db "khhhkhhhhhhkhhhk"
+        db "khhhkhhhhhhkhhhk"
+
+tile_crate:
+        db "kkkkkkkkkkkkkkkk"
+        db "kGGGGGGGGGGGGGGk"
+        db "kGkGGGGGGGGGGkGk"
+        db "kGGGGkkkkkkGGGGk"
+        db "kGGGkkGGGGkkGGGk"
+        db "kGGGGGGGGGkkGGGk"
+        db "kGGGGGGGGkkGGGGk"
+        db "kGGGGGGkkkGGGGGk"
+        db "kGGGGGGkkGGGGGGk"
+        db "kGGGGGGkkGGGGGGk"
+        db "kGGGGGGGGGGGGGGk"
+        db "kGGGGGGkkGGGGGGk"
+        db "kGGGGGGkkGGGGGGk"
+        db "kGkGGGGGGGGGGkGk"
+        db "kDDDDDDDDDDDDDDk"
+        db "kkkkkkkkkkkkkkkk"
+
+tile_empty:
+        db "kkkkkkkkkkkkkkkk"
+        db "kDDDDDDDDDDDDDDk"
+        db "kDkDDDDDDDDDDkDk"
+        db "kDDDDDDDDDDDDDDk"
+        db "kDDDDDDDDDDDDDDk"
+        db "kDDDDDDDDDDDDDDk"
+        db "kDDDDDDDDDDDDDDk"
+        db "kDDDDDDDDDDDDDDk"
+        db "kDDDDDDDDDDDDDDk"
+        db "kDDDDDDDDDDDDDDk"
+        db "kDDDDDDDDDDDDDDk"
+        db "kDDDDDDDDDDDDDDk"
+        db "kDDDDDDDDDDDDDDk"
+        db "kDkDDDDDDDDDDkDk"
+        db "kDDDDDDDDDDDDDDk"
+        db "kkkkkkkkkkkkkkkk"
+
+tile_stair:
+        db "kkkkkkkkkkkkkkkk"
+        db "kcccccccccccccck"
+        db "kcPPPPPPPPPPPPPk"
+        db "kcPPPPPPPPPPPPPk"
+        db "kcPPPPPPPPPPPPPk"
+        db "kcPPPPPPPPPPPPPk"
+        db "kcPPPPPPPPPPPPPk"
+        db "kcPPPPPPPPPPPPPk"
+        db "kcPPPPPPPPPPPPPk"
+        db "kcPPPPPPPPPPPPPk"
+        db "kcPPPPPPPPPPPPPk"
+        db "kcPPPPPPPPPPPPPk"
+        db "kcPPPPPPPPPPPPPk"
+        db "kcPPPPPPPPPPPPPk"
+        db "kVVVVVVVVVVVVVVk"
+        db "kkkkkkkkkkkkkkkk"
+
+tile_pole:
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+
+tile_pipe_tl:
+        db "kkkkkkkkkkkkkkkk"
+        db "kcllllllllllllll"
+        db "kcllllllllllllll"
+        db "kcllllllllllllll"
+        db "kcllllllllllllll"
+        db "kcllllllllllllll"
+        db "kcllllllllllllll"
+        db "kcllllllllllllll"
+        db "kcllllllllllllll"
+        db "kcllllllllllllll"
+        db "kcllllllllllllll"
+        db "kcllllllllllllll"
+        db "kcllllllllllllll"
+        db "kcllllllllllllll"
+        db "kcllllllllllllll"
+        db "kkkkkkkkkkkkkkkk"
+
+tile_pipe_tr:
+        db "kkkkkkkkkkkkkkkk"
+        db "llllllllllllllbk"
+        db "llllllllllllllbk"
+        db "llllllllllllllbk"
+        db "llllllllllllllbk"
+        db "llllllllllllllbk"
+        db "llllllllllllllbk"
+        db "llllllllllllllbk"
+        db "llllllllllllllbk"
+        db "llllllllllllllbk"
+        db "llllllllllllllbk"
+        db "llllllllllllllbk"
+        db "llllllllllllllbk"
+        db "llllllllllllllbk"
+        db "llllllllllllllbk"
+        db "kkkkkkkkkkkkkkkk"
+
+tile_pipe_bl:
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+        db "..kcllllllllllll"
+
+tile_pipe_br:
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+        db "llllllllllllbk.."
+
+tile_flag_top:
+        db "......kSk......."
+        db "......kSkwkwkwkw"
+        db "......kSkkwkwkwk"
+        db "......kSkwkwkwkw"
+        db "......kSkkwkwkwk"
+        db "......kSkwkwkwkw"
+        db "......kSkkwkwkwk"
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+        db "......kSk......."
+
+spr_super_run:   ; wheels turned
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "......llll......"
+        db "....kkkkkkkk...."
+        db "...kBBBBBBBBk..."
+        db "...kBwBBBBBBk..."
+        db "..kBBBBBBBBBBk.."
+        db "..kBBBBBBBBBBk.."
+        db "..kBBBBBBBBBBk.."
+        db "..kbbbbbbbbbbk.."
+        db "..kkkkkkkkkkkk.."
+        db "..kBBBBBBBBBBk.."
+        db "..kBccccccccBk.."
+        db "..kBccwcccccBk.."
+        db "..kBccccccccBk.."
+        db "..kBccccccccBk.."
+        db "..kBBBBBBBBBBk.."
+        db "..kBBBBBBBBBBk.."
+        db ".kBBBBBBBBBBBBk."
+        db ".kBBBBBBBBBBBBk."
+        db "kBBBBBBBBBBBBBBk"
+        db "kBBwwBBBBBBBBBBk"
+        db "rBBBBBBBBBBBBByk"
+        db "kpppppppppppppyk"
+        db "kbbbbbbbbbbbbbbk"
+        db "..tttt....tttt.."
+        db ".thtttt..thtttt."
+        db ".ttttht..ttttht."
+        db "..tttt....tttt.."
+
+spr_super_jump:   ; wheels on struts
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "................"
+        db "......llll......"
+        db "....kkkkkkkk...."
+        db "...kBBBBBBBBk..."
+        db "...kBwBBBBBBk..."
+        db "..kBBBBBBBBBBk.."
+        db "..kBBBBBBBBBBk.."
+        db "..kBBBBBBBBBBk.."
+        db "..kbbbbbbbbbbk.."
+        db "..kkkkkkkkkkkk.."
+        db "..kBBBBBBBBBBk.."
+        db "..kBccccccccBk.."
+        db "..kBccwcccccBk.."
+        db "..kBccccccccBk.."
+        db "..kBccccccccBk.."
+        db "..kBBBBBBBBBBk.."
+        db "..kBBBBBBBBBBk.."
+        db ".kBBBBBBBBBBBBk."
+        db ".kBBBBBBBBBBBBk."
+        db "kBBBBBBBBBBBBBBk"
+        db "kBBwwBBBBBBBBBBk"
+        db "rBBBBBBBBBBBBByk"
+        db "kpppppppppppppyk"
+        db "kbbbbbbbbbbbbbbk"
+        db "...hh......hh..."
+        db "..tttt....tttt.."
+        db ".tthhtt..tthhtt."
+        db "..tttt....tttt.."
+
+spr_heart:   ; health icon, filled
+        db "................"
+        db "..kkkk....kkkk.."
+        db ".kppppkkkkppppk."
+        db "kppwwppppppppppk"
+        db "kpwwpppppppppppk"
+        db "kppppppppppppppk"
+        db "kppppppppppppppk"
+        db ".kppppppppppppk."
+        db "..kppppppppppk.."
+        db "...kppppppppk..."
+        db "....kppppppk...."
+        db ".....kppppk....."
+        db "......kppk......"
+        db ".......kk......."
+        db "................"
+        db "................"
+
+spr_heart_empty:   ; health icon, empty
+        db "................"
+        db "..kkkk....kkkk.."
+        db ".kVVVVkkkkVVVVk."
+        db "kVVVVVVVVVVVVVVk"
+        db "kVVVVVVVVVVVVVVk"
+        db "kVVVVVVVVVVVVVVk"
+        db "kVVVVVVVVVVVVVVk"
+        db ".kVVVVVVVVVVVVk."
+        db "..kVVVVVVVVVVk.."
+        db "...kVVVVVVVVk..."
+        db "....kVVVVVVk...."
+        db ".....kVVVVk....."
+        db "......kVVk......"
+        db ".......kk......."
+        db "................"
+        db "................"
+
+sprite_data_end:
+
+lvl:                            ; 0 sky 1 ground 2 brick 3 ?coin 4 ?mushroom 5 empty 6 pipe 7 stair 8 coin 9 pole
+        db "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"      ; row  0
+        db "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"      ; row  1
+        db "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000900000000000000000000000"      ; row  2
+        db "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000900000000000000000000000"      ; row  3
+        db "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000900000000000000000000000"      ; row  4
+        db "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000900000000000000000000000"      ; row  5
+        db "000000000000300000002423200000000000000000000000000000000000888000000000000000000000000000224230000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000700000900000000000000000000000"      ; row  6
+        db "000000000000000000000000000000000000000000000000008880000000000000000000000066000000000000000000000000000000008880000000000000000066000000000000000000000000000088800000000000000000000000000000000000000000000007700000900000000000000000000000"      ; row  7
+        db "000000000000000000000000000088800000660000000000000000000000000000000000000066000000000000000000000088800000000000000000000000000066000000000000000000000000000000000000000000000000000000000000000000000000000077700000900000000000000000000000"      ; row  8
+        db "000000000000000000000000000000000000660000000000000000000000000000000000000066000000000000000000000000000000000000000000000000000066000000000000000000000000000000000000000000000000000000000000000000000000000777700000700000000000000000000000"      ; row  9
+        db "111111111111111111111111111111111111111111111111110001111111111111111111111111111111111111111111111111111111110001111111111111111111111111111111111111111111111111111111110011111111111111111111111111111111111111111111111111111111111111111111"      ; row 10
+        db "111111111111111111111111111111111111111111111111110001111111111111111111111111111111111111111111111111111111110001111111111111111111111111111111111111111111111111111111110011111111111111111111111111111111111111111111111111111111111111111111"      ; row 11
+
+
+; ---------------------------------------------------------------- variables (zero-filled)
+hero_x          dw 0                    ; the 14 hero words must stay together, in this order
+hero_y          dw 0
+hero_w          dw 0
+hero_h          dw 0
+hero_xf         dw 0
+hero_yf         dw 0
+hero_vx         dw 0
+hero_vy         dw 0
+on_ground       dw 0
+face            dw 0
+hero_hp         dw 0
+inv             dw 0
+chain           dw 0
+time            dw 0
+prevfeet        dw 0
+score           dw 0,0
+coins           dw 0
+lives           dw 0
+bonus           dw 0
+cam             dw 0
+lastsec         dw 0
+dtm             dw 0
+ticks           dw 0
+state           dw 0
+menu            dw 0
+bufseg          dw 0
+old_int8        dw 0,0
+old_int9        dw 0,0
+spr_cols        dw 0
+spr_rows        dw 0
+spr_step        dw 0
+xtab            times 256 db 0
+map             times 2880 db 0
+ents            times 160 db 0
